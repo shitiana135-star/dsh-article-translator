@@ -1,0 +1,15 @@
+# Profile layer for dsh-article-translator.
+#
+# One row, named exactly like the package. `dsh plugin --profile <name> add`
+# appends this package to `dsh.profile.bundles` automatically because
+# package.json declares `dsh.bundle.patch`; this file is what that declaration
+# points at.
+- insert:
+    - id: dsh-article-translator
+      name: dsh-article-translator
+      config:
+        # Source characters handed to the model per chunk. Raise it for very
+        # short-sentence prose, lower it when the model drifts or truncates.
+        chunkChars: 2000
+        # Where job state lives, relative to the session working directory.
+        stateDir: .dsh-translate
