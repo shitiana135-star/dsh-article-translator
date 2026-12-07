@@ -293,10 +293,126 @@ test('translate_status rejects an unknown job', async () => {
 })
 
 test('an invalid chunkChars is rejected rather than clamped', async () => {
+  // The schema is the first gate: a bad value never reaches `apply` at all.
+  assert.throws(() => Config({ chunkChars: 0 }), /chunkChars/)
+  assert.throws(() => Config({ chunkChars: -5 }), /chunkChars/)
+  assert.throws(() => Config({ chunkChars: 1.5 }), /chunkChars/)
+
+  // A config that bypassed the schema (hand-written patch, direct call) is
+  // still refused by `apply` instead of being silently clamped.
   const fs = new MemoryFs()
   const ctx = makeContext(fs)
-  await assert.rejects(() => apply(ctx, Config({ chunkChars: 0 })), /chunkChars must be a positive integer/)
-  await assert.rejects(() => apply(ctx, Config({ chunkChars: -5 })), /chunkChars must be a positive integer/)
+  await assert.rejects(() => apply(ctx, { chunkChars: 0, stateDir: '.dsh-translate' }), /chunkChars must be a positive integer/)
+  await assert.rejects(() => apply(ctx, { chunkChars: -5, stateDir: '.dsh-translate' }), /chunkChars must be a positive integer/)
+})
+
+/**
+ * Simulate what the loader does when the Plugins page saves a volatile field:
+ * the parsed config keeps its shape, and the referenced value is replaced in
+ * place. `Config()` gives exactly the object the runtime hands `apply`.
+ * @param {any} config - parsed plugin config.
+ * @param {string} field - volatile field name.
+ * @param {any} value - new value.
+ * @returns {void}
+ */
+function writeVolatile(config, field, value) {
+  const ref = config[field]
+  assert.equal(typeof ref, 'object', `${field} must parse to a volatile reference`)
+  ref[Symbol.for('cosmokit.volatile.write')](value)
+}
+
+test('chunkChars is read live, so a job started after an edit uses the new size', async () => {
+  const fs = new MemoryFs()
+  const source = `${Array.from({ length: 8 }, (_, i) => `Line ${i + 1} ${'x'.repeat(40)}.`).join('\n')}\n`
+  fs.put('/src/live.txt', source)
+
+  const ctx = makeContext(fs)
+  const config = Config({ chunkChars: 40 })
+  await apply(ctx, config)
+
+  const wide = await call(ctx, 'translate_start', { source: '/src/live.txt', output: '/out/wide.txt', jobId: 'wide' })
+  assert.equal(wide.value.chunkChars, 40)
+
+  // The Plugins page saves a new chunk size while the plugin is running.
+  writeVolatile(config, 'chunkChars', 400)
+  const narrow = await call(ctx, 'translate_start', { source: '/src/live.txt', output: '/out/narrow.txt', jobId: 'narrow' })
+  assert.equal(narrow.value.chunkChars, 400)
+  assert.ok(narrow.value.total < wide.value.total, 'a larger chunk size must plan fewer chunks')
+
+  // A running job keeps the size it was planned with.
+  const resumed = await call(ctx, 'translate_start', { source: '/src/live.txt', output: '/out/wide.txt', jobId: 'wide' })
+  assert.equal(resumed.value.resumed, true)
+  assert.equal(resumed.value.chunkChars, 40)
+})
+
+test('an invalid live chunkChars is refused at call time', async () => {
+  const fs = new MemoryFs()
+  fs.put('/src/x.txt', 'hello\n')
+  const ctx = makeContext(fs)
+  const config = Config({})
+  await apply(ctx, config)
+  writeVolatile(config, 'chunkChars', 0)
+  await assert.rejects(
+    () => call(ctx, 'translate_start', { source: '/src/x.txt', output: '/out/x.txt' }),
+    /chunkChars must be a positive integer/,
+  )
+})
+
+test('targetLanguage and sourceLanguage come from the plugin settings', async () => {
+  const fs = new MemoryFs()
+  fs.put('/src/en.txt', 'Hello world.\n')
+  const ctx = makeContext(fs)
+  const config = Config({ chunkChars: 2000, sourceLanguage: 'English', targetLanguage: '日本語' })
+  await apply(ctx, config)
+
+  const started = await call(ctx, 'translate_start', { source: '/src/en.txt', output: '/out/ja.txt' })
+  assert.equal(started.value.targetLanguage, '日本語')
+  assert.equal(started.value.sourceLanguage, 'English')
+
+  const next = await call(ctx, 'translate_next', { jobId: started.value.jobId })
+  assert.match(next.text, /from English into 日本語/)
+
+  // The language pair is recorded in state, so a fresh context still knows it.
+  const status = await call(ctx, 'translate_status', { jobId: started.value.jobId })
+  assert.equal(status.value.targetLanguage, '日本語')
+  assert.equal(status.value.sourceLanguage, 'English')
+})
+
+test('a per-job language override beats the plugin setting and is remembered', async () => {
+  const fs = new MemoryFs()
+  fs.put('/src/en.txt', 'Hello world.\n')
+  const ctx = makeContext(fs)
+  const config = Config({ chunkChars: 2000, sourceLanguage: 'English', targetLanguage: '日本語' })
+  await apply(ctx, config)
+
+  const started = await call(ctx, 'translate_start', {
+    source: '/src/en.txt',
+    output: '/out/de.txt',
+    targetLanguage: 'Deutsch',
+  })
+  assert.equal(started.value.targetLanguage, 'Deutsch')
+  assert.equal(started.value.sourceLanguage, 'English', 'an unoverridden side keeps the setting')
+
+  const next = await call(ctx, 'translate_next', { jobId: started.value.jobId })
+  assert.match(next.text, /into Deutsch/)
+
+  // Editing the plugin setting must not retarget a job already in flight.
+  writeVolatile(config, 'targetLanguage', 'Français')
+  const again = await call(ctx, 'translate_next', { jobId: started.value.jobId })
+  assert.equal(again.value.targetLanguage, 'Deutsch')
+})
+
+test('an auto source language yields a detection instruction', async () => {
+  const fs = new MemoryFs()
+  fs.put('/src/mixed.txt', 'Hello world.\n')
+  const ctx = makeContext(fs)
+  await apply(ctx, Config({ chunkChars: 2000, targetLanguage: '简体中文' }))
+
+  const started = await call(ctx, 'translate_start', { source: '/src/mixed.txt', output: '/out/mixed.zh.txt' })
+  assert.equal(started.value.sourceLanguage, 'auto')
+  const next = await call(ctx, 'translate_next', { jobId: started.value.jobId })
+  assert.match(next.text, /Translate it into 简体中文/)
+  assert.doesNotMatch(next.text, /from auto/)
 })
 
 test('multi-byte source keeps byte-exact chunk boundaries', async () => {

@@ -26,8 +26,25 @@ dsh --profile web --dump-config | grep -A4 article-translator
   name: dsh-article-translator
   config:
     chunkChars: 2000
+    sourceLanguage: auto
+    targetLanguage: 简体中文
     stateDir: .dsh-translate
 ```
+
+## 一·五、在 DSH 里直接改参数
+
+打开 Web GUI → **插件（Plugins）** → 找到 **文章翻译 / Article translator** → 点开它的配置页：
+
+| 字段 | 作用 |
+|---|---|
+| 每块字符数 `chunkChars` | 每次交给模型的原文字符数（约数） |
+| 当前语言 `sourceLanguage` | 原文语言；填 `auto` 让模型自己判断 |
+| 目标语言 `targetLanguage` | 译文语言，例如 `简体中文`、`English`、`日本語` |
+
+这三个字段是**热更新**的：点保存立刻生效，不用重启 `dsh`，也不会打断正在跑的任务。
+已经在跑的任务会继续用它开始时的那套块大小和语言，所以中途改设置不会污染已翻译的部分。
+
+`stateDir`（状态文件目录）不在配置页里，因为移动正在跑的任务的状态文件会把它变成孤儿；要改请编辑 `cordis.patch.yml` 后重启。
 
 ## 二、日常使用（正常说话就行）
 
@@ -108,7 +125,9 @@ rm .dsh-translate/article.json
 
 **块太大，模型翻着翻着跑偏**
 
-把 `chunkChars` 调小。编辑插件目录下的 `cordis.patch.yml`：
+把 `chunkChars` 调小。**推荐直接在插件配置页改**（Web GUI → 插件 → 文章翻译），保存即生效，不用重启。
+
+也可以改插件目录下的 `cordis.patch.yml` 里的默认值，重启后生效：
 
 ```yaml
 - insert:
@@ -116,10 +135,18 @@ rm .dsh-translate/article.json
       name: dsh-article-translator
       config:
         chunkChars: 1000
+        sourceLanguage: auto
+        targetLanguage: 简体中文
         stateDir: .dsh-translate
 ```
 
-改完重启 `dsh`。`chunkChars` 必须是正整数，写 0 或负数会直接报错（不会悄悄改成别的值）。注意：**改 `chunkChars` 会让已有任务的状态文件失效**（块边界变了），要么先翻完，要么删掉状态文件重来。
+`chunkChars` 必须是正整数，写 0 或负数会直接报错（不会悄悄改成别的值）。
+在配置页改 `chunkChars` 只影响**之后新建**的任务；已有任务保持原块边界继续翻完，不会被写坏。
+如果确实想让已有任务按新块大小重切，删掉 `.dsh-translate/<jobId>.json` 再 `translate_start`。
+
+**想换目标语言**
+
+在配置页改「目标语言」即可，对之后新建的任务生效。只想给某一次任务换语言，就在请求里说清楚，模型会用 `translate_start` 的 `targetLanguage` 参数覆盖这一次。
 
 **块太小，调用次数太多**
 
@@ -150,7 +177,8 @@ rm .dsh-translate/article.json
 ```bash
 node test/chunk-plan.test.js   # 切块逻辑，11 例
 node test/state.test.js        # 状态、输出拼接、空行补齐，13 例
-node test/plugin.test.js       # 端到端（真实 defineTool），9 例
+node test/plugin.test.js       # 端到端（真实 defineTool）+ 热更新配置，14 例
+node test/client.test.js       # 浏览器半边的配置页装配，9 例
 node test/sandbox.test.js      # 沙箱策略传递，2 例
 ```
 

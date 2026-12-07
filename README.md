@@ -1,24 +1,25 @@
 # dsh-article-translator
 
-Chunked txt translation for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness).
+**简体中文** | [English](README.en.md)
 
-It exists because asking a model to "translate this txt file" fails in three
-predictable ways, and all three are fixed here:
+分块 txt 翻译插件，用于 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)。
 
-| Failure | Why it happens | What this plugin does |
+它存在的原因：让模型"把这篇 txt 翻译一下"会以三种可预期的方式失败，这里把三种都解决了。
+
+| 失败方式 | 为什么会这样 | 本插件的做法 |
 | --- | --- | --- |
-| The model reads the whole file and runs out of context | Reading is the only way the model knows what to translate | The model never reads the source. `translate_next` hands it exactly one planned chunk |
-| The model forgets which line it reached | Progress lives in the conversation, which gets compacted | Progress lives in a state file. Every call reports `chunk N of M` and the next pending chunk |
-| Every write starts at line 1, so only the last chunk survives | The model writes the output file itself and rewrites it from scratch | The model never writes the output. The plugin rewrites it from all finished chunks |
+| 模型把整个文件读进去，上下文爆掉 | 不读原文，模型就不知道该翻什么 | 模型永远不读原文。`translate_next` 每次只交给它一块 |
+| 模型忘记自己翻到第几行了 | 进度存在对话里，而对话会被压缩 | 进度存在状态文件里。每次调用都报告「第 N 块 / 共 M 块」和下一块待翻的内容 |
+| 每次写都从第 1 行开始，最后只剩最后一块 | 模型自己写输出文件，每次从头重写 | 模型永远不写输出文件。插件用所有已完成的块重写它 |
 
-## Install
+## 安装
 
 ```bash
 dsh plugin --profile web add link:/path/to/this/directory
 ```
 
-Or, if the directory is already linked into the profile, add it to the
-profile's `dsh.profile.bundles` array and its `dependencies`:
+如果该目录已经 link 进 profile，也可以直接把它加进 profile 的
+`dsh.profile.bundles` 数组和 `dependencies`：
 
 ```json
 {
@@ -27,39 +28,55 @@ profile's `dsh.profile.bundles` array and its `dependencies`:
 }
 ```
 
-Restart `dsh` afterwards: the profile manifest is read at boot.
+改完要重启 `dsh`：profile 清单只在启动时读一次。本包同时声明了 Host 半边
+（`dsh.bundle.patch`）和浏览器半边（`dsh.client`），所以这次重启也会把配置页
+注册到 Web GUI 里。
 
-## Use
+## 配置
 
-Ask for a translation normally:
+在 Web GUI 打开 **插件（Plugins） → 文章翻译（Article translator）**，可以直接改：
+
+| 字段 | 含义 |
+| --- | --- |
+| 每块字符数（`chunkChars`） | 一块携带多少原文字符 |
+| 当前语言（`sourceLanguage`） | 原文用什么语言写的；填 `auto` 由模型按每块自行判断 |
+| 目标语言（`targetLanguage`） | 译文用什么语言写 |
+
+保存是热更新的——不用重启，也不影响正在跑的任务。细节和 YAML 默认值见
+[配置文件](#配置文件)。
+
+## 使用
+
+正常说话就行：
 
 > 把 `article.txt` 翻译成中文，写到 `article.zh.txt`
 
-The plugin's system prompt section tells the model to call `translate_start`
-once and then `translate_next` in a loop, so no special wording is needed. If
-you want to drive it by hand, the three tools are:
+插件的系统提示片段会告诉模型先调一次 `translate_start`，再循环调
+`translate_next`，所以不需要任何特殊措辞。想手动驱动的话，三个工具是：
 
 ### `translate_start`
 
 ```
-translate_start({ source, output, jobId?, targetLanguage? })
+translate_start({ source, output, jobId?, sourceLanguage?, targetLanguage? })
 ```
 
-Streams the source, plans chunks and writes the state file. `jobId` defaults to
-the output file's stem; re-running it on an unfinished job resumes rather than
-replans, so it is safe to call again after a restart or a context reset.
+流式读取原文、规划分块、写状态文件。`jobId` 默认取输出文件名的主干；对未完成
+的任务重复调用是**续跑**而不是重新规划，所以重启或上下文压缩之后再调一次是安全的。
+
+`sourceLanguage` 和 `targetLanguage` 是单次任务级别的覆盖：不传就用插件设置，
+传了就会连同语言对一起记进状态文件，之后每一块都按同一套翻，中途改设置也不会
+改变进行中的任务。
 
 ### `translate_next`
 
 ```
-translate_next({ jobId })                          // fetch the next chunk
-translate_next({ jobId, index, translation })       // save that chunk
+translate_next({ jobId })                          // 取下一块
+translate_next({ jobId, index, translation })       // 保存这一块
 ```
 
-Fetching returns the chunk's source text and its line range. Saving records the
-translation and rewrites the output file from **every** finished chunk, in
-order. A chunk that is already translated cannot be saved twice, and a save that
-follows a stale state file fails loudly instead of losing work.
+取块会返回该块的原文和它的行范围。保存会记录译文，并按顺序用**所有**已完成的块
+重写输出文件。已经翻过的块不能重复保存；状态文件过期时的保存会明确报错，而不是
+悄悄丢掉工作。
 
 ### `translate_status`
 
@@ -67,45 +84,53 @@ follows a stale state file fails loudly instead of losing work.
 translate_status({ jobId })
 ```
 
-Reports progress, the next pending chunk, and the last error, without reading
-any source or output text. Use it to re-orient after compaction.
+报告进度、下一块待翻的内容和最后一次错误，不读取任何原文或译文。上下文压缩之后
+用它来重新定位。
 
-## Chunking rules
+## 分块规则
 
-- Lines accumulate until the chunk reaches `chunkChars` (default 2000).
-- A blank line closes the chunk it ends, so boundaries fall between paragraphs
-  rather than inside them. A leading run of blank lines joins the paragraph
-  after it instead of becoming a chunk of newlines.
-- A single line longer than `chunkChars` (minified text, no paragraph breaks) is
-  split at sentence boundaries; a line with no usable boundary is hard-cut.
-- Chunks are byte-exact and contiguous: concatenating every chunk's source text
-  reproduces the original file, including CRLF endings. Multi-byte characters
-  are never split.
-- A chunk above `maxChunkBytes` (200 000) fails the plan rather than sending an
-  oversized request.
+- 逐行累积，直到该块达到 `chunkChars`（默认 2000）。
+- 空行会结束它所在的块，所以块边界落在段落之间而不是段落内部。开头连续的若干
+  空行会并入它后面的那段，而不是单独变成一块全是换行的内容。
+- 单行长度超过 `chunkChars` 时（压缩过的文本、没有段落分隔），会在句子边界处
+  切开；连可用边界都没有的行会被硬切。
+- 分块是字节精确且首尾相接的：把所有块的原文拼起来，严格等于原文件，包括 CRLF
+  换行。多字节字符永远不会被劈开。
+- 超过 `maxChunkBytes`（200 000 字节）的块会让整个规划失败，而不是发出一个超大
+  请求。
 
-## Configuration
+## 配置文件
+
+可以在 Web GUI 的 **插件 → 文章翻译** 里设置，也可以写在 profile patch 里作为默认值：
 
 ```yaml
 - insert:
     - id: dsh-article-translator
       name: dsh-article-translator
       config:
-        chunkChars: 2000        # source characters per chunk
-        stateDir: .dsh-translate # state files, relative to the session cwd
+        chunkChars: 2000         # 每块的原文字符数
+        sourceLanguage: auto     # 或具体语言，例如 English
+        targetLanguage: 简体中文  # 译文使用的语言
+        stateDir: .dsh-translate # 状态文件目录，相对会话工作目录
 ```
 
-State lives in `<stateDir>/<jobId>.json` inside the session working directory.
-Delete that file to start a job over.
+`chunkChars`、`sourceLanguage`、`targetLanguage` 是**热更新**的：在插件页保存后
+立刻作用到正在运行的插件，下一次 `translate_start` 就用新值。已经在跑的任务会
+保持它开始时的那套块大小和语言对，所以改设置永远不会污染已翻译的部分。
 
-## Development
+`stateDir` 是普通配置，需要重启才生效——移动正在跑的任务的状态文件会把它变成孤儿。
+
+状态文件位于会话工作目录下的 `<stateDir>/<jobId>.json`。删掉它即可重开一个任务。
+
+## 开发
 
 ```bash
 node test/chunk-plan.test.js
 node test/state.test.js
 node test/plugin.test.js
+node test/client.test.js
+node test/sandbox.test.js
 ```
 
-`node --test test/` also works on platforms that let the test runner spawn child
-processes; on a Windows sandbox it fails with `spawn EPERM`, which is why the
-files are run directly.
+在允许测试运行器开子进程的平台上，`node --test test/` 也能用；在 Windows 沙箱里
+它会以 `spawn EPERM` 失败，所以这里是逐个直接跑。

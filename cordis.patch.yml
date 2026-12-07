@@ -10,6 +10,14 @@
       config:
         # Source characters handed to the model per chunk. Raise it for very
         # short-sentence prose, lower it when the model drifts or truncates.
+        # Editable live from Plugins → Article translator.
         chunkChars: 2000
+        # Language the documents are written in. `auto` lets the model detect it
+        # per chunk; a named language is passed to the model as context.
+        sourceLanguage: auto
+        # Language translations are written in.
+        targetLanguage: 简体中文
         # Where job state lives, relative to the session working directory.
+        # Ordinary config on purpose: moving a running job's state file would
+        # orphan it, so this one needs a plugin restart.
         stateDir: .dsh-translate
