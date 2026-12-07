@@ -1,0 +1,47 @@
+{
+  "stateVersion": 1,
+  "jobId": "demo-output",
+  "status": "done",
+  "sourcePath": "demo-source.txt",
+  "outputPath": "demo-output.txt",
+  "sourceLanguage": "auto",
+  "targetLanguage": "简体中文",
+  "chunkChars": 150,
+  "totalLines": 8,
+  "totalBytes": 310,
+  "chunks": [
+    {
+      "index": 1,
+      "startLine": 1,
+      "endLine": 3,
+      "startByte": 0,
+      "endByte": 110,
+      "trailingNewlines": 2,
+      "status": "done",
+      "translation": "【第 1 块译文】\nThe old lighthouse stood at the edge of the cliff.\nWaves broke against the rocks below, patient and endless.\n\n"
+    },
+    {
+      "index": 2,
+      "startLine": 4,
+      "endLine": 6,
+      "startByte": 110,
+      "endByte": 213,
+      "trailingNewlines": 2,
+      "status": "done",
+      "translation": "【第 2 块译文】\nFor thirty years the keeper had climbed those stairs every night.\nHe never once let the light go out.\n\n"
+    },
+    {
+      "index": 3,
+      "startLine": 7,
+      "endLine": 8,
+      "startByte": 213,
+      "endByte": 310,
+      "trailingNewlines": 1,
+      "status": "done",
+      "translation": "【第 3 块译文】\nWhen the storm came, the village below went dark.\nBut the beam kept turning, sweeping the water.\n"
+    }
+  ],
+  "lastError": null,
+  "createdAt": "2026-12-07T07:01:36.151Z",
+  "updatedAt": "2026-12-07T07:01:36.174Z"
+}
