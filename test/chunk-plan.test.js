@@ -60,27 +60,49 @@ test('splits paragraphs on blank lines and keeps every byte', async () => {
   ])
 })
 
-test('packs consecutive lines until the character budget is reached', async () => {
+test('packs consecutive lines without exceeding the character budget', async () => {
   const lines = Array.from({ length: 10 }, (_, i) => `line ${i + 1} with some words`)
   const source = `${lines.join('\n')}\n`
   const { texts } = await plan(source, 60)
   for (const text of texts) {
-    assert.ok(text.length <= 60 + 30, `chunk of ${text.length} characters should stay near the budget`)
+    assert.ok(text.length <= 60, `chunk of ${text.length} characters must not exceed the limit`)
   }
   assert.ok(texts.length > 1, 'a 10-line file at 60 characters must span several chunks')
 })
 
-test('splits a single over-long line at sentence boundaries', async () => {
+test('splits a single over-long line at sentence boundaries within the limit', async () => {
   const sentence = 'This is one sentence that runs on for a while. '
   const source = sentence.repeat(20)
   const { plan: built, texts } = await plan(source, 100)
   assert.ok(built.chunks.length > 1)
   for (const text of texts) {
-    assert.ok(text.length <= 200, `piece of ${text.length} characters should respect the doubled window`)
+    assert.ok(text.length <= 100, `piece of ${text.length} characters must not exceed the limit`)
   }
   for (const text of texts.slice(0, -1)) {
     assert.ok(/[.]\s*$/.test(text), `piece should end at a sentence boundary: ${JSON.stringify(text.slice(-20))}`)
   }
+})
+
+test('backs up to the last sentence ending that fits instead of overshooting', async () => {
+  const first = `${'A'.repeat(49)}.`
+  const second = `${'B'.repeat(80)}.`
+  const source = `${first} ${second} ${first} ${second}`
+  const { texts } = await plan(source, 100)
+  assert.ok(texts.length > 1)
+  for (const text of texts) {
+    assert.ok(text.length <= 100, `piece of ${text.length} characters must not exceed the limit`)
+  }
+  for (const text of texts.slice(0, -1)) {
+    assert.match(text.trimEnd(), /[.!?。！？]$/, 'boundary should fall on a complete sentence end')
+  }
+})
+
+test('counts a terminated over-long line without pushing any chunk over the limit', async () => {
+  const source = `${'x'.repeat(1000)}\n`
+  const { plan: built, texts } = await plan(source, 100)
+  assert.equal(built.chunks.length, 11)
+  assert.ok(texts.every((text) => text.length <= 100), 'even the terminating newline must fit the limit')
+  assert.equal(texts.join(''), source)
 })
 
 test('hard-cuts a line with no sentence boundary', async () => {
@@ -135,10 +157,11 @@ test('readLines tracks line numbers and blankness', async () => {
   ])
 })
 
-test('splitOversizedLine never returns an empty piece', () => {
-  for (const chunkChars of [1, 2, 3, 50]) {
-    const pieces = splitOversizedLine('a。b。c。', chunkChars)
-    assert.ok(pieces.every((piece) => piece.length > 0))
-    assert.equal(pieces.join(''), 'a。b。c。')
+test('splitOversizedLine never returns an empty piece or splits a surrogate pair', () => {
+  for (const chunkChars of [2, 3, 5, 50]) {
+    const source = 'a。😀b。c。'
+    const pieces = splitOversizedLine(source, chunkChars)
+    assert.ok(pieces.every((piece) => piece.length > 0 && piece.isWellFormed()))
+    assert.equal(pieces.join(''), source)
   }
 })

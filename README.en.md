@@ -96,15 +96,18 @@ any source or output text. Use it to re-orient after compaction.
 
 ## Chunking rules
 
-- Lines accumulate until the chunk reaches `chunkChars` (default 2000).
+- Every chunk has at most `chunkChars` characters (default 2000), including line
+  breaks; the current chunk closes before the next line would cross the limit.
 - A blank line closes the chunk it ends, so boundaries fall between paragraphs
   rather than inside them. A leading run of blank lines joins the paragraph
   after it instead of becoming a chunk of newlines.
-- A single line longer than `chunkChars` (minified text, no paragraph breaks) is
-  split at sentence boundaries; a line with no usable boundary is hard-cut.
-- Chunks are byte-exact and contiguous: concatenating every chunk's source text
-  reproduces the original file, including CRLF endings. Multi-byte characters
-  are never split.
+- A single line (including its trailing newline) longer than `chunkChars`
+  (minified text, no paragraph breaks) is split by backing up to the last
+  sentence ending that fits. If no sentence ending fits, it backs up to clause
+  punctuation; only a line with no usable boundary is hard-cut.
+- No chunk can exceed `chunkChars`. Chunks are byte-exact and contiguous:
+  concatenating every chunk's source text reproduces the original file,
+  including CRLF endings. Multi-byte characters are never split.
 - A chunk above `maxChunkBytes` (200 000) fails the plan rather than sending an
   oversized request.
 

@@ -247,7 +247,9 @@ test('a failed save keeps earlier output intact', async () => {
   const fs = new MemoryFs()
   fs.put('/src/b.txt', 'alpha\n\nbeta\n')
   const ctx = makeContext(fs)
-  await apply(ctx, Config({ chunkChars: 8 }))
+  // 9 raw characters including the paragraph break; keep the cap above it so
+  // the first chunk still exercises a translation spanning two newlines.
+  await apply(ctx, Config({ chunkChars: 10 }))
 
   const started = await call(ctx, 'translate_start', { source: '/src/b.txt', output: '/out/b.txt' })
   const jobId = started.value.jobId

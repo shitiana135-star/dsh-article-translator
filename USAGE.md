@@ -37,7 +37,7 @@ dsh --profile web --dump-config | grep -A4 article-translator
 
 | 字段 | 作用 |
 |---|---|
-| 每块字符数 `chunkChars` | 每次交给模型的原文字符数（约数） |
+| 每块字符数 `chunkChars` | 每次交给模型的原文字符数上限（含换行，不会超限） |
 | 当前语言 `sourceLanguage` | 原文语言；填 `auto` 让模型自己判断 |
 | 目标语言 `targetLanguage` | 译文语言，例如 `简体中文`、`English`、`日本語` |
 
@@ -58,7 +58,7 @@ dsh --profile web --dump-config | grep -A4 article-translator
 
 ## 三、它到底做了什么（以 `sample.txt` 为例）
 
-`sample.txt` 共 8 行 310 字节，`chunkChars: 2000` 时其实一块就装得下；把配置调到 120 字符，就会切成 3 块：
+`sample.txt` 共 8 行 310 字节，`chunkChars: 2000` 时其实一块就装得下；把配置调到 120 字符，就会按段落切成 3 块：
 
 | 块 | 行范围 | 内容 |
 |---|---|---|
