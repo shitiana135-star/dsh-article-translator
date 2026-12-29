@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Chunked txt translation tools for DeepSeek Harness: the plugin owns chunking, progress and writing, so the model never reads the whole file, never forgets where it stopped, and never overwrites earlier work.",
+  "description": "Chunked txt translation tools for DeepSeek Harness: the plugin calls a local model, owns chunking, progress and writing, and returns only progress metadata to the conversation model.",
   "license": "MIT",
   "main": "lib/index.js",
   "exports": {

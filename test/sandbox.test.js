@@ -47,9 +47,18 @@ class RecordingFs {
   }
 }
 
-test('every writeText carries a session-scoped sandbox policy', async () => {
+test('every writeText carries a session-scoped sandbox policy', async (t) => {
   const fs = new RecordingFs()
   fs.files.set('src.txt', { text: 'alpha\n\nbeta\n', version: 'v0', size: 12 })
+
+  const originalFetch = globalThis.fetch
+  t.after(() => {
+    globalThis.fetch = originalFetch
+  })
+  globalThis.fetch = async () => new Response(JSON.stringify({ choices: [{ message: { content: '译文\n' } }] }), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  })
 
   /** @type {Array<Record<string, unknown>>} */
   const resolveCalls = []
@@ -74,7 +83,7 @@ test('every writeText carries a session-scoped sandbox policy', async () => {
     workingDirectory: { ensure: async () => '/workspace' },
     systemPrompt: { section: () => () => {} },
   }
-  await apply(ctx, Config({ chunkChars: 10 }))
+  await apply(ctx, Config({ chunkChars: 10, localModel: 'test-model' }))
 
   const exec = {
     callId: 'c1',
@@ -87,8 +96,7 @@ test('every writeText carries a session-scoped sandbox policy', async () => {
   }
 
   const started = await run('translate_start', { source: 'src.txt', output: 'out.txt' })
-  const next = await run('translate_next', { jobId: started.jobId })
-  await run('translate_next', { jobId: started.jobId, index: next.index, translation: 'A\n' })
+  await run('translate_run', { jobId: started.jobId })
 
   assert.ok(fs.writes.length >= 2, 'state and output must both be written')
   for (const write of fs.writes) {

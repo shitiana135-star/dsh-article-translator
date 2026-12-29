@@ -8,9 +8,12 @@
 
 | 失败方式 | 为什么会这样 | 本插件的做法 |
 | --- | --- | --- |
-| 模型把整个文件读进去，上下文爆掉 | 不读原文，模型就不知道该翻什么 | 模型永远不读原文。`translate_next` 每次只交给它一块 |
-| 模型忘记自己翻到第几行了 | 进度存在对话里，而对话会被压缩 | 进度存在状态文件里。每次调用都报告「第 N 块 / 共 M 块」和下一块待翻的内容 |
-| 每次写都从第 1 行开始，最后只剩最后一块 | 模型自己写输出文件，每次从头重写 | 模型永远不写输出文件。插件用所有已完成的块重写它 |
+| 模型把整个文件读进去，上下文爆掉 | 不读原文，模型就不知道该翻什么 | 翻译在插件内部调用本地模型完成，对话模型永远不读原文，只收到进度元数据 |
+| 模型忘记自己翻到第几行了 | 进度存在对话里，而对话会被压缩 | 进度存在状态文件里。每次调用都报告「第 N 块 / 共 M 块」 |
+| 每次写都从第 1 行开始，最后只剩最后一块 | 模型自己写输出文件，每次从头重写 | 对话模型永远不写输出文件。插件用所有已完成的块重写它 |
+
+**分工**：对话模型（可以是云端 API）只负责发起任务、反复调用 `translate_run` 和查看进度；
+原文与译文的读取、翻译、写盘全部发生在「插件 ↔ 本地模型」之间，工具返回值和错误信息里都不带正文。
 
 ## 安装
 
@@ -41,6 +44,8 @@ dsh plugin --profile web add link:/path/to/this/directory
 | 每块字符数（`chunkChars`） | 一块携带多少原文字符 |
 | 当前语言（`sourceLanguage`） | 原文用什么语言写的；填 `auto` 由模型按每块自行判断 |
 | 目标语言（`targetLanguage`） | 译文用什么语言写 |
+| 本地模型地址（`localEndpoint`） | 本地 OpenAI 兼容接口的基础地址，默认 `http://127.0.0.1:11434/v1`（Ollama）；原文只发往这个地址 |
+| 本地模型（`localModel`） | 本地接口提供的模型名，例如 `qwen2.5:7b`；不填则无法翻译 |
 
 保存是热更新的——不用重启，也不影响正在跑的任务。细节和 YAML 默认值见
 [配置文件](#配置文件)。
@@ -52,7 +57,7 @@ dsh plugin --profile web add link:/path/to/this/directory
 > 把 `article.txt` 翻译成中文，写到 `article.zh.txt`
 
 插件的系统提示片段会告诉模型先调一次 `translate_start`，再循环调
-`translate_next`，所以不需要任何特殊措辞。想手动驱动的话，三个工具是：
+`translate_run`，所以不需要任何特殊措辞。想手动驱动的话，三个工具是：
 
 ### `translate_start`
 
@@ -67,16 +72,18 @@ translate_start({ source, output, jobId?, sourceLanguage?, targetLanguage? })
 传了就会连同语言对一起记进状态文件，之后每一块都按同一套翻，中途改设置也不会
 改变进行中的任务。
 
-### `translate_next`
+### `translate_run`
 
 ```
-translate_next({ jobId })                          // 取下一块
-translate_next({ jobId, index, translation })       // 保存这一块
+translate_run({ jobId, maxChunks? })   // 翻译接下来的 1~50 块，默认 1 块
 ```
 
-取块会返回该块的原文和它的行范围。保存会记录译文，并按顺序用**所有**已完成的块
-重写输出文件。已经翻过的块不能重复保存；状态文件过期时的保存会明确报错，而不是
-悄悄丢掉工作。
+插件读取下一批待翻块，逐块调用配置的本地模型翻译，把译文记进状态文件，并按顺序用
+**所有**已完成的块重写输出文件。返回值只有 `jobId`、块数进度、`processed`、`done`、
+输出路径和状态行，**不包含任何原文或译文**。重复调用直到 `done` 为 true。
+
+本地模型请求失败、返回空译文或返回与原文相同的文本时，该块保持待翻状态、错误被
+记录且不包含正文，再调一次 `translate_run` 即可重试。已翻过的块不会重复处理。
 
 ### `translate_status`
 
@@ -113,12 +120,27 @@ translate_status({ jobId })
         chunkChars: 2000         # 每块的原文字符数
         sourceLanguage: auto     # 或具体语言，例如 English
         targetLanguage: 简体中文  # 译文使用的语言
+        localEndpoint: http://127.0.0.1:11434/v1  # 本地 OpenAI 兼容接口
+        localModel: qwen2.5:7b   # 本地模型名，必须填写
         stateDir: .dsh-translate # 状态文件目录，相对会话工作目录
 ```
 
-`chunkChars`、`sourceLanguage`、`targetLanguage` 是**热更新**的：在插件页保存后
-立刻作用到正在运行的插件，下一次 `translate_start` 就用新值。已经在跑的任务会
-保持它开始时的那套块大小和语言对，所以改设置永远不会污染已翻译的部分。
+`chunkChars`、`sourceLanguage`、`targetLanguage`、`localEndpoint`、`localModel` 是
+**热更新**的：在插件页保存后立刻作用到正在运行的插件。下一次 `translate_start` 会用
+新块大小和新语言对；已经在跑的任务保持开始时的块大小和语言对。`translate_run` 每次
+调用都读取当前的本地地址和模型名。
+
+### 隐私边界与权限要求
+
+代码保证：`translate_start`、`translate_run`、`translate_status` 的参数、结果、渲染
+文本和错误信息都不含原文或译文；HTTP 错误只暴露状态码，响应体不会回显。但以下
+内容仍然落在磁盘上：源文件、输出文件，以及 `.dsh-translate/<jobId>.json`（状态文件
+里保存每块译文）。
+
+因此**必须同时限制调度会话的工具权限**：如果对话模型（云端 API）所在会话还能使用
+通用文件读取工具或 shell，它可以直接读源文件、输出文件或状态文件，绕过插件。请为
+该会话禁用文件读取/shell 工具，或对源文件、输出路径和 `stateDir` 设置拒绝规则。
+对话模型仍会看到文件路径、`jobId`、块数和进度这些元数据，这是正常且必要的。
 
 `stateDir` 是普通配置，需要重启才生效——移动正在跑的任务的状态文件会把它变成孤儿。
 
@@ -129,6 +151,7 @@ translate_status({ jobId })
 ```bash
 node test/chunk-plan.test.js
 node test/state.test.js
+node test/local-translator.test.js
 node test/plugin.test.js
 node test/client.test.js
 node test/sandbox.test.js

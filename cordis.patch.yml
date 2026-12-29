@@ -17,6 +17,11 @@
         sourceLanguage: auto
         # Language translations are written in.
         targetLanguage: 简体中文
+        # Base URL of the local OpenAI-compatible chat completions endpoint.
+        # Source and translated text are sent only to this endpoint.
+        localEndpoint: http://127.0.0.1:11434/v1
+        # Model name served by the local endpoint (required to translate).
+        localModel: ""
         # Where job state lives, relative to the session working directory.
         # Ordinary config on purpose: moving a running job's state file would
         # orphan it, so this one needs a plugin restart.

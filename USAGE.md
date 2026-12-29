@@ -40,9 +40,12 @@ dsh --profile web --dump-config | grep -A4 article-translator
 | 每块字符数 `chunkChars` | 每次交给模型的原文字符数上限（含换行，不会超限） |
 | 当前语言 `sourceLanguage` | 原文语言；填 `auto` 让模型自己判断 |
 | 目标语言 `targetLanguage` | 译文语言，例如 `简体中文`、`English`、`日本語` |
+| 本地模型地址 `localEndpoint` | 本地 OpenAI 兼容接口基础地址，默认 `http://127.0.0.1:11434/v1`（Ollama） |
+| 本地模型 `localModel` | 本地接口提供的模型名（如 `qwen2.5:7b`），**必填**，不填无法翻译 |
 
-这三个字段是**热更新**的：点保存立刻生效，不用重启 `dsh`，也不会打断正在跑的任务。
-已经在跑的任务会继续用它开始时的那套块大小和语言，所以中途改设置不会污染已翻译的部分。
+这五个字段是**热更新**的：点保存立刻生效，不用重启 `dsh`，也不会打断正在跑的任务。
+已经在跑的任务会继续用它开始时的那套块大小和语言，所以中途改设置不会污染已翻译的部分；
+本地模型地址和模型名在每次 `translate_run` 时读取。
 
 `stateDir`（状态文件目录）不在配置页里，因为移动正在跑的任务的状态文件会把它变成孤儿；要改请编辑 `cordis.patch.yml` 后重启。
 
@@ -52,7 +55,11 @@ dsh --profile web --dump-config | grep -A4 article-translator
 
 > 把 `article.txt` 翻译成中文，写到 `article.zh.txt`
 
-模型收到这句后会自己走正确流程：先 `translate_start` 建任务，再反复 `translate_next` 逐块翻译。
+模型收到这句后会自己走正确流程：先 `translate_start` 建任务，再反复 `translate_run` 触发插件用本地模型逐块翻译。
+对话模型（可以是云端 API）全程只看到路径、块号和进度，看不到原文和译文。
+
+> 使用前先在插件配置页填好 `localEndpoint` 和 `localModel`，并确认本地模型服务已启动
+> （例如 Ollama 的 `ollama serve` 已运行且模型已拉取）。
 
 工作目录就是 `dsh` 启动时的目录，路径按它解析。想换目录，直接说"切到 D:\docs"或让模型调 `working_directory`。
 
@@ -66,11 +73,12 @@ dsh --profile web --dump-config | grep -A4 article-translator
 | 2 | 4-6 | 守塔人爬楼梯那段 |
 | 3 | 7-8 | 暴风雨那段 |
 
-模型一次只看到一块。翻完一块调 `translate_next({jobId, index, translation})` 存盘，插件立刻把**三块里已完成的全部**重新拼进输出文件。
+每次调 `translate_run({jobId})`，插件自己读下一块原文、发给本地模型、拿回译文、写入状态文件，并立刻把**三块里已完成的全部**重新拼进输出文件。工具只返回「翻译了几块、共几块、是否完成」这类元数据。
 
 所以：
 
-- 上下文里永远只有一块原文，不会撑爆
+- 对话模型（包括云端 API）永远拿不到原文或译文，只拿到进度
+- 原文只发送到 `localEndpoint` 指定的本地接口
 - 进度记在 `.dsh-translate/<jobId>.json`，不靠模型记忆
 - 输出文件每次都是"已完成块的完整拼接"，不可能只剩最后一块
 
@@ -87,16 +95,17 @@ translate_start({ source: "article.txt", output: "article.zh.txt" })
 - `jobId` 省略时取输出文件名（`article.zh.txt` → `article`）
 - **对未完成任务重复调用 = 续译**，不会重新切块。重启、上下文被压缩、隔天再来，都可以放心再调一次
 
-### `translate_next`
+### `translate_run`
 
 ```
-translate_next({ jobId: "article" })                      // 取下一块
-translate_next({ jobId: "article", index: 1, translation: "……" })  // 存这一块
+translate_run({ jobId: "article" })                  // 翻译下一块（默认 maxChunks=1）
+translate_run({ jobId: "article", maxChunks: 5 })    // 一次最多翻译 5 块（1~50）
 ```
 
-- 不传 `index`/`translation` → 返回下一块原文 + 行范围 + 目标语言
-- 传了 → 存盘并重写输出文件
-- 已翻过的块再存一次会报错（`chunk N is already translated`），不会静默覆盖
+- 插件读取待翻块 → 调本地模型 → 保存译文 → 重写输出文件
+- 返回 `processed`、`translated/total`、`done`、状态行，**不含原文或译文**
+- 本地模型报错、空译文、译文与原文相同时，该块保持待翻并记录脱敏错误，再调一次即可重试
+- 已翻过的块不会重复处理
 - 状态文件被别人改过会报 `FS_STALE_VERSION`，宁可报错也不丢数据
 
 ### `translate_status`
@@ -119,9 +128,10 @@ rm .dsh-translate/article.json
 
 再调 `translate_start` 就是全新任务。
 
-**中途报错 / 模型翻到一半断了**
+**中途报错 / 本地模型翻到一半断了**
 
-什么都不用做，再调 `translate_next` 就接着来。已完成的块和输出文件都在。
+什么都不用做，再调 `translate_run` 就接着来。已完成的块和输出文件都在。
+本地模型服务没启动时会报 `local model request failed (ECONNREFUSED)` 这类脱敏错误。
 
 **块太大，模型翻着翻着跑偏**
 
@@ -137,6 +147,8 @@ rm .dsh-translate/article.json
         chunkChars: 1000
         sourceLanguage: auto
         targetLanguage: 简体中文
+        localEndpoint: http://127.0.0.1:11434/v1
+        localModel: qwen2.5:7b
         stateDir: .dsh-translate
 ```
 
@@ -168,18 +180,21 @@ rm .dsh-translate/article.json
 ## 六、限制
 
 - **只处理纯文本**（`.txt`、`.md` 这类）。不解析 PDF/DOCX。
-- **不做术语表/风格记忆**：每块独立翻译，前后文一致性靠模型自己的判断。需要统一术语的话，在请求里把术语表说清楚，模型会在每块里沿用。
+- **翻译质量取决于本地模型**：每块独立翻译，前后文一致性靠本地模型自己的判断。需要统一术语时换更强的本地模型或调小 `chunkChars`。
+- **本地模型接口需兼容 OpenAI** `POST {localEndpoint}/chat/completions`，返回 `choices[0].message.content`。
 - **输出是覆盖式的**：插件每次重写整个输出文件，不是追加。这是有意的——正因如此才不可能出现"只剩最后一块"。但这也意味着**别手动改输出文件**，下次存盘会被插件重写掉。
 - **并发不安全**：同一个 `jobId` 不要同时开两个会话翻。
+- **必须限制调度会话的文件权限**：源文件、输出文件和 `.dsh-translate/<jobId>.json` 里都有正文。如果云端 API 会话还能用文件读取或 shell 工具，它可以直接读这些文件绕过插件。请禁用这些工具或对相应路径设拒绝规则。
 
 ## 七、跑测试
 
 ```bash
-node test/chunk-plan.test.js   # 切块逻辑，11 例
-node test/state.test.js        # 状态、输出拼接、空行补齐，13 例
-node test/plugin.test.js       # 端到端（真实 defineTool）+ 热更新配置，14 例
-node test/client.test.js       # 浏览器半边的配置页装配，9 例
-node test/sandbox.test.js      # 沙箱策略传递，2 例
+node test/chunk-plan.test.js      # 切块逻辑，13 例
+node test/state.test.js           # 状态、输出拼接、空行补齐，13 例
+node test/local-translator.test.js # 本地模型请求、错误脱敏、超时，8 例
+node test/plugin.test.js          # 端到端（真实 defineTool）+ 热更新配置，17 例
+node test/client.test.js          # 浏览器半边的配置页装配，9 例
+node test/sandbox.test.js         # 沙箱策略传递，2 例
 ```
 
 `node --test test/` 在这台 Windows 上会因 `spawn EPERM` 失败（内置 runner 要开子进程），所以逐个直接跑。

@@ -38,7 +38,13 @@ class FakeFormModel {
     this.specs = specs
     this.staged = []
     this.disposed = false
-    this.values = { chunkChars: 2000, sourceLanguage: 'auto', targetLanguage: '简体中文' }
+    this.values = {
+      chunkChars: 2000,
+      sourceLanguage: 'auto',
+      targetLanguage: '简体中文',
+      localEndpoint: 'http://127.0.0.1:11434/v1',
+      localModel: 'qwen2.5:7b',
+    }
     this.saved = []
     formInstances.push(this)
   }
@@ -257,6 +263,8 @@ test('the injected face carries the snapshot hook and the form actions', async (
   const snapshot = face.hooks.articleTranslatorConfig.getSnapshot()
   assert.equal(snapshot.chunkChars.text, '2000')
   assert.equal(snapshot.targetLanguage.text, '简体中文')
+  assert.equal(snapshot.localEndpoint.text, 'http://127.0.0.1:11434/v1')
+  assert.equal(snapshot.localModel.text, 'qwen2.5:7b')
   assert.equal(snapshot.available, true)
 })
 
@@ -298,9 +306,14 @@ test('the summary view is a one-liner and the page view renders the form', async
     'plugin-config-article-translator-chunkChars',
     'plugin-config-article-translator-sourceLanguage',
     'plugin-config-article-translator-targetLanguage',
+    'plugin-config-article-translator-localEndpoint',
+    'plugin-config-article-translator-localModel',
   ])
   assert.equal(fields[0].props.numeric, true, 'the chunk size must be a numeric field')
   assert.equal(fields[1].props.numeric, false, 'a language is free text')
+  assert.equal(fields[3].props.numeric, false, 'the local endpoint is free text')
+  assert.equal(fields[4].props.numeric, false, 'the local model name is free text')
+  assert.deepEqual(bundle.exports.FIELDS, ['chunkChars', 'sourceLanguage', 'targetLanguage', 'localEndpoint', 'localModel'])
   // The shipped `SettingsValueField` reads `resetLabel`, not `reset`.
   for (const field of fields) {
     assert.equal(field.props.resetLabel, 'reset')
@@ -349,6 +362,8 @@ test('the form is built from the primitives\' string-taking field helpers', asyn
     { kind: 'number', field: 'chunkChars' },
     { kind: 'text', field: 'sourceLanguage' },
     { kind: 'text', field: 'targetLanguage' },
+    { kind: 'text', field: 'localEndpoint' },
+    { kind: 'text', field: 'localModel' },
   ])
 })
 

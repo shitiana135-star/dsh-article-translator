@@ -24,6 +24,16 @@ registerHooks({
 
 const { apply, Config } = await import('./lib/index.js')
 
+// Stand-in local model so the demo runs without a real endpoint. A real
+// deployment points localEndpoint at Ollama / llama.cpp / LM Studio instead.
+globalThis.fetch = async (_url, init) => {
+  const body = JSON.parse(init.body)
+  const source = body.messages.find((message) => message.role === 'user').content
+  return new Response(JSON.stringify({
+    choices: [{ message: { content: `【演示译文】${source.trim()}` } }],
+  }), { status: 200, headers: { 'content-type': 'application/json' } })
+}
+
 /** Real-filesystem stand-in for the `ctx.fs` port, rooted at this directory. */
 class DiskFs {
   #root
@@ -71,7 +81,7 @@ const ctx = {
   workingDirectory: { ensure: async () => process.cwd() },
   systemPrompt: { section: () => () => {} },
 }
-await apply(ctx, Config({ chunkChars: 150, stateDir: '.demo-state' }))
+await apply(ctx, Config({ chunkChars: 150, stateDir: '.demo-state', localModel: 'demo-echo' }))
 
 /** Call a tool exactly as the runtime does, printing input and output. */
 async function call(name, args) {
@@ -106,18 +116,11 @@ const started = await call('translate_start', {
 })
 const jobId = started.jobId
 
-// 2. Translate chunk by chunk.
+// 2. Translate chunk by chunk inside the plugin. Every result below is
+// metadata only: no source or translated text ever reaches the conversation.
 for (let guard = 0; guard < 20; guard += 1) {
-  const next = await call('translate_next', { jobId })
-  if (next.mode === 'complete') break
-
-  // A real model would translate here; the demo just tags the chunk so the
-  // accumulated output stays readable.
-  await call('translate_next', {
-    jobId,
-    index: next.index,
-    translation: `【第 ${next.index} 块译文】\n${next.sourceText}`,
-  })
+  const run = await call('translate_run', { jobId, maxChunks: 1 })
+  if (run.done) break
 }
 
 // 3. Report.

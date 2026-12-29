@@ -12,9 +12,14 @@ predictable ways, and all three are fixed here:
 
 | Failure | Why it happens | What this plugin does |
 | --- | --- | --- |
-| The model reads the whole file and runs out of context | Reading is the only way the model knows what to translate | The model never reads the source. `translate_next` hands it exactly one planned chunk |
-| The model forgets which line it reached | Progress lives in the conversation, which gets compacted | Progress lives in a state file. Every call reports `chunk N of M` and the next pending chunk |
-| Every write starts at line 1, so only the last chunk survives | The model writes the output file itself and rewrites it from scratch | The model never writes the output. The plugin rewrites it from all finished chunks |
+| The model reads the whole file and runs out of context | Reading is the only way the model knows what to translate | Translation runs inside the plugin through a local model; the conversation model never reads the source and only receives progress metadata |
+| The model forgets which line it reached | Progress lives in the conversation, which gets compacted | Progress lives in a state file. Every call reports `chunk N of M` |
+| Every write starts at line 1, so only the last chunk survives | The model writes the output file itself and rewrites it from scratch | The conversation model never writes the output. The plugin rewrites it from all finished chunks |
+
+**Division of labour**: the conversation model (which may be a cloud API) only starts
+jobs, calls `translate_run` and reads progress. Reading, translating and writing the
+document all happen between the plugin and the local model; tool results and error
+messages never contain document text.
 
 ## Install
 
@@ -45,6 +50,8 @@ Open **Plugins → Article translator** in the Web GUI and edit:
 | Characters per chunk (`chunkChars`) | How much source text one chunk carries |
 | Source language (`sourceLanguage`) | What the documents are written in; `auto` lets the model detect it per chunk |
 | Target language (`targetLanguage`) | What the translations are written in |
+| Local model endpoint (`localEndpoint`) | Base URL of the local OpenAI-compatible API, default `http://127.0.0.1:11434/v1` (Ollama); source text is sent only here |
+| Local model (`localModel`) | Model name served by the local endpoint, for example `qwen2.5:7b`; required to translate |
 
 Saving is live — no restart, and no effect on a job already running. See
 [Configuration](#configuration) for the details and the YAML defaults.
@@ -56,7 +63,7 @@ Ask for a translation normally:
 > 把 `article.txt` 翻译成中文，写到 `article.zh.txt`
 
 The plugin's system prompt section tells the model to call `translate_start`
-once and then `translate_next` in a loop, so no special wording is needed. If
+once and then `translate_run` in a loop, so no special wording is needed. If
 you want to drive it by hand, the three tools are:
 
 ### `translate_start`
@@ -73,17 +80,21 @@ replans, so it is safe to call again after a restart or a context reset.
 job takes the plugin settings, and the pair is recorded in the state so every
 later chunk is translated the same way even if the settings change meanwhile.
 
-### `translate_next`
+### `translate_run`
 
 ```
-translate_next({ jobId })                          // fetch the next chunk
-translate_next({ jobId, index, translation })       // save that chunk
+translate_run({ jobId, maxChunks? })   // translate the next 1-50 chunks, default 1
 ```
 
-Fetching returns the chunk's source text and its line range. Saving records the
-translation and rewrites the output file from **every** finished chunk, in
-order. A chunk that is already translated cannot be saved twice, and a save that
-follows a stale state file fails loudly instead of losing work.
+The plugin reads the next pending chunk(s), calls the configured local model for
+each one, records the translations in the state file and rewrites the output
+file from **every** finished chunk, in order. The result carries only `jobId`,
+progress counts, `processed`, `done`, the output path and a status line — never
+source or translated text. Call it repeatedly until `done` is true.
+
+When the local model fails, returns an empty translation or returns text
+identical to the source, the chunk stays pending, the error is recorded without
+document text, and the next `translate_run` retries it.
 
 ### `translate_status`
 
@@ -124,14 +135,31 @@ the profile patch:
         chunkChars: 2000         # source characters per chunk
         sourceLanguage: auto     # or a language name, e.g. English
         targetLanguage: 简体中文  # language translations are written in
+        localEndpoint: http://127.0.0.1:11434/v1  # local OpenAI-compatible API
+        localModel: qwen2.5:7b   # local model name, required
         stateDir: .dsh-translate # state files, relative to the session cwd
 ```
 
-`chunkChars`, `sourceLanguage` and `targetLanguage` are **live**: saving them in
-the Plugins page reaches the running plugin without a restart, and the next
-`translate_start` uses the new values. A job already in flight keeps the chunk
-size and language pair it started with, so editing settings never corrupts
-partial output.
+`chunkChars`, `sourceLanguage`, `targetLanguage`, `localEndpoint` and
+`localModel` are **live**: saving them in the Plugins page reaches the running
+plugin without a restart. The next `translate_start` uses the new chunk size and
+language pair; a job already in flight keeps what it started with.
+`translate_run` reads the current local endpoint and model on every call.
+
+### Privacy boundary and permissions
+
+The code guarantees that `translate_start`, `translate_run`, `translate_status`
+arguments, results, rendered text and error messages contain no source or
+translated text, and HTTP errors expose only the status code. But the source
+file, the output file and `.dsh-translate/<jobId>.json` (which stores every
+translated chunk) still live on disk.
+
+You **must also restrict the orchestrator session's tools**: if the conversation
+model (cloud API) can still use generic file-read or shell tools, it can read the
+source, output or state file directly and bypass the plugin. Disable those tools
+or deny the source path, output path and `stateDir` for that session. The
+conversation model still sees file paths, `jobId`, chunk counts and progress,
+which is expected.
 
 `stateDir` is ordinary configuration and needs a restart, because moving a
 running job's state file would orphan it.
@@ -144,6 +172,7 @@ Delete that file to start a job over.
 ```bash
 node test/chunk-plan.test.js
 node test/state.test.js
+node test/local-translator.test.js
 node test/plugin.test.js
 node test/client.test.js
 node test/sandbox.test.js
