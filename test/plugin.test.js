@@ -275,6 +275,32 @@ test('translate_next rejects a half-specified save', async () => {
   await assert.rejects(() => call(ctx, 'translate_next', { jobId: started.value.jobId, index: 1 }), /pass both/)
 })
 
+test('translate_next rejects source text copied into translation and allows a retry', async () => {
+  const fs = new MemoryFs()
+  fs.put('/src/copied.txt', 'Hello world.\n')
+  const ctx = makeContext(fs)
+  await apply(ctx, Config({ chunkChars: 2000, targetLanguage: '简体中文' }))
+  const started = await call(ctx, 'translate_start', { source: '/src/copied.txt', output: '/out/copied.txt' })
+  const jobId = started.value.jobId
+  const next = await call(ctx, 'translate_next', { jobId })
+
+  await assert.rejects(
+    () => call(ctx, 'translate_next', { jobId, index: next.value.index, translation: next.value.sourceText }),
+    /identical to the source text/,
+  )
+  assert.equal(fs.text('/out/copied.txt'), undefined, 'a copied source chunk must not reach the output')
+  const failedState = JSON.parse(fs.text('.dsh-translate/copied.json'))
+  assert.equal(failedState.chunks[0].status, 'pending')
+  assert.equal(failedState.chunks[0].translation, null)
+  assert.match(failedState.lastError.message, /identical to the source text/)
+
+  const retry = await call(ctx, 'translate_next', { jobId })
+  assert.equal(retry.value.index, next.value.index, 'the rejected chunk remains next')
+  const saved = await call(ctx, 'translate_next', { jobId, index: retry.value.index, translation: '你好，世界。\n' })
+  assert.equal(saved.value.done, true)
+  assert.equal(fs.text('/out/copied.txt'), '你好，世界。\n')
+})
+
 test('translate_start rejects a missing source', async () => {
   const fs = new MemoryFs()
   const ctx = makeContext(fs)
