@@ -1,10 +1,23 @@
 {
   "name": "dsh-article-translator",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
   "description": "Chunked txt translation tools for DeepSeek Harness: the plugin calls a local model, owns chunking, progress and writing, and returns only progress metadata to the conversation model.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://gitee.com/yjsRegicide/dsh-article-translator.git"
+  },
+  "homepage": "https://gitee.com/yjsRegicide/dsh-article-translator#readme",
+  "bugs": {
+    "url": "https://gitee.com/yjsRegicide/dsh-article-translator/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "translation"
+  ],
   "main": "lib/index.js",
   "exports": {
     ".": {

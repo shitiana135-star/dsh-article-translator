@@ -17,6 +17,30 @@
 
 ## 安装
 
+### 从远程仓库一键安装
+
+远程地址必须是 Git 可识别的形式：以 `.git` 结尾、带 `git+` 前缀，或使用 `github:` / `gitee:` 这类主机简写。直接贴仓库网页地址（结尾没有 `.git`）会被 pnpm 当成 tarball 下载而失败。
+
+```bash
+# Gitee（默认分支 main）
+dsh plugin --profile web add https://gitee.com/yjsRegicide/dsh-article-translator.git
+
+# 指定分支或提交
+dsh plugin --profile web add git+https://gitee.com/yjsRegicide/dsh-article-translator.git#main
+
+# GitHub
+dsh plugin --profile web add github:shitiana135-star/dsh-article-translator
+```
+
+`lib/` 已经随仓库提交，安装时不需要运行构建脚本，因此不需要配置 `allowBuilds`。
+装好后重启 `dsh` 即可加载；`dsh plugin add` 会依据 `package.json` 里的
+`dsh.bundle.patch` 自动把本包加入 profile 的 `dsh.profile.bundles`。
+
+> 远程安装只会拉取远端分支上已经提交的内容。改完代码后要先把当前分支推送到
+> 远端默认分支（例如 `main`），再执行上面的命令。
+
+### 从本地目录安装
+
 ```bash
 dsh plugin --profile web add link:/path/to/this/directory
 ```

@@ -2,7 +2,21 @@
 
 ## 一、安装与生效
 
-插件已登记到 web profile，但**必须重启 `dsh` 才生效**（profile manifest 只在启动时读一次）。
+一键从远端安装（地址要以 `.git` 结尾；不带 `.git` 的仓库网页地址会被 pnpm 当成 tarball 而失败）：
+
+```bash
+dsh plugin --profile web add https://gitee.com/yjsRegicide/dsh-article-translator.git
+# 或指定分支 / 提交
+dsh plugin --profile web add git+https://gitee.com/yjsRegicide/dsh-article-translator.git#main
+# 或 GitHub
+dsh plugin --profile web add github:shitiana135-star/dsh-article-translator
+```
+
+远程安装只读取远端已提交的内容，所以要先把当前分支推送到远端默认分支。
+`dsh plugin add` 会根据 `package.json` 的 `dsh.bundle.patch` 自动把插件追加进
+`dsh.profile.bundles`；`lib/` 随仓库提交，安装不需要构建脚本，也不需要 `allowBuilds`。
+
+安装后**必须重启 `dsh` 才生效**（profile manifest 只在启动时读一次）。
 
 ```bash
 # 1. 停掉当前 dsh（Ctrl+C，或结束监听 3080 端口的进程）

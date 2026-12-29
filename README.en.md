@@ -23,6 +23,34 @@ messages never contain document text.
 
 ## Install
 
+### Install from a remote repository
+
+The remote address must be a git spec: end with `.git`, use a `git+` prefix, or
+use a host shorthand such as `github:` / `gitee:`. Pasting the repository's web
+page URL (without `.git`) makes pnpm treat it as a tarball and fail.
+
+```bash
+# Gitee (default branch main)
+dsh plugin --profile web add https://gitee.com/yjsRegicide/dsh-article-translator.git
+
+# Pin a branch or commit
+dsh plugin --profile web add git+https://gitee.com/yjsRegicide/dsh-article-translator.git#main
+
+# GitHub
+dsh plugin --profile web add github:shitiana135-star/dsh-article-translator
+```
+
+`lib/` is committed, so no build script runs during installation and no
+`allowBuilds` entry is needed. Restart `dsh` after installing; `dsh plugin add`
+reads `dsh.bundle.patch` from `package.json` and appends this package to the
+profile's `dsh.profile.bundles` automatically.
+
+> A remote install only sees committed content on the remote branch. Push your
+> branch to the remote default branch (for example `main`) before running the
+> commands above.
+
+### Install from a local directory
+
 ```bash
 dsh plugin --profile web add link:/path/to/this/directory
 ```
