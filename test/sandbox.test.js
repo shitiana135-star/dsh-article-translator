@@ -9,15 +9,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
+import { DSH_MODULE_MAP } from './dsh-modules.js'
 
-const DSH = 'file:///C:/Users/Administrator/AppData/Roaming/npm/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/'
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    const mapping = {
-      '@deepseek-ai/schemastery': `${DSH}schemastery/lib/index.mjs`,
-      '@deepseek-ai/dsh-tools': `${DSH}dsh-tools/lib/index.js`,
-    }
-    return nextResolve(mapping[specifier] ?? specifier, context)
+    return nextResolve(DSH_MODULE_MAP[specifier] ?? specifier, context)
   },
 })
 

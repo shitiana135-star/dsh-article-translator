@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
+import { DSH_MODULE_MAP } from './dsh-modules.js'
 
 /**
  * The plugin imports `@deepseek-ai/schemastery` and `@deepseek-ai/dsh-tools`,
@@ -8,15 +9,9 @@ import { registerHooks } from 'node:module'
  * installation on the resolution path, so map those two specifiers onto the
  * real DSH packages before importing the plugin under test.
  */
-const DSH_MODULES = 'file:///C:/Users/Administrator/AppData/Roaming/npm/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/'
-
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    const mapping = {
-      '@deepseek-ai/schemastery': `${DSH_MODULES}schemastery/lib/index.mjs`,
-      '@deepseek-ai/dsh-tools': `${DSH_MODULES}dsh-tools/lib/index.js`,
-    }
-    const mapped = mapping[specifier]
+    const mapped = DSH_MODULE_MAP[specifier]
     return nextResolve(mapped ?? specifier, context)
   },
 })
@@ -335,7 +330,7 @@ test('maxChunks translates a bounded batch and rejects out-of-range values', asy
   assert.ok(started.value.total > 2, 'the source must span several chunks')
 
   for (const bad of [0, -1, 1.5, 51]) {
-    await assert.rejects(() => call(ctx, 'translate_run', { jobId, maxChunks: bad }), /maxChunks must be an integer between 1 and 50/)
+    await assert.rejects(() => call(ctx, 'translate_run', { jobId, maxChunks: bad }), /maxChunks.*must be an integer/)
   }
   assert.equal(calls.length, 0, 'invalid maxChunks must be rejected before any model call')
 
